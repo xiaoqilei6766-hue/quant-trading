@@ -33,7 +33,7 @@ def test_save_and_load(tmp_path):
 
     # 创建并买入
     trader = PaperTrader(risk_config=config, path=path)
-    trader.buy("000001", 100, 10.0, reason="测试", stock_name="测试股")
+    trader.buy("000001", 100, 10.0, reason="测试", stock_name="测试股", _skip_time_check=True)
 
     # 重新加载
     trader2 = PaperTrader(risk_config=config, path=path)
@@ -45,7 +45,7 @@ def test_save_and_load(tmp_path):
 def test_reset(tmp_path):
     """重置模拟盘"""
     trader = make_trader(tmp_path)
-    trader.buy("000001", 100, 10.0, reason="测试", stock_name="测试股")
+    trader.buy("000001", 100, 10.0, reason="测试", stock_name="测试股", _skip_time_check=True)
     assert len(trader.portfolio.positions) > 0
 
     trader.reset(50000)
@@ -57,7 +57,7 @@ def test_reset(tmp_path):
 def test_buy_success(tmp_path):
     """正常买入"""
     trader = make_trader(tmp_path)
-    ok, msg = trader.buy("000001", 100, 10.0, stock_name="平安银行")
+    ok, msg = trader.buy("000001", 100, 10.0, stock_name="平安银行", _skip_time_check=True)
     assert ok is True
     assert "买入成功" in msg
     assert "000001" in trader.portfolio.positions
@@ -67,21 +67,21 @@ def test_buy_success(tmp_path):
 def test_buy_insufficient_funds(tmp_path):
     """资金不足买入失败"""
     trader = make_trader(tmp_path, max_single_position_pct=0.99)
-    ok, msg = trader.buy("000001", 10000, 100.0, stock_name="贵股")
+    ok, msg = trader.buy("000001", 10000, 100.0, stock_name="贵股", _skip_time_check=True)
     assert ok is False
 
 
 def test_buy_lot_size(tmp_path):
     """非 100 股整数倍被拒绝（由 Portfolio 层检查）"""
     trader = make_trader(tmp_path)
-    ok, msg = trader.buy("000001", 150, 10.0, stock_name="测试")
+    ok, msg = trader.buy("000001", 150, 10.0, stock_name="测试", _skip_time_check=True)
     assert ok is False
 
 
 def test_buy_logs_trade(tmp_path):
     """买入记录到 trade_log"""
     trader = make_trader(tmp_path)
-    trader.buy("000001", 100, 10.0, stock_name="平安银行")
+    trader.buy("000001", 100, 10.0, stock_name="平安银行", _skip_time_check=True)
     assert len(trader.trade_log) == 1
     assert trader.trade_log[0]["action"] == "买入"
     assert trader.trade_log[0]["result"] == "成功"
@@ -94,6 +94,7 @@ def test_buy_price_limit_up(tmp_path):
         "000001", 100, 11.0,
         prev_close=10.0,  # +10% 涨停
         stock_name="涨停股",
+        _skip_time_check=True,
     )
     assert ok is False
     assert "风控" in msg
@@ -104,13 +105,13 @@ def test_buy_price_limit_up(tmp_path):
 def test_sell_success(tmp_path):
     """正常卖出"""
     trader = make_trader(tmp_path)
-    trader.buy("000001", 100, 10.0, stock_name="平安银行")
+    trader.buy("000001", 100, 10.0, stock_name="平安银行", _skip_time_check=True)
 
     # 修改 buy_date 以绕过 T+1
     yesterday = (datetime.now() - timedelta(days=1)).strftime("%Y-%m-%d")
     trader.portfolio.positions["000001"]["buy_date"] = yesterday
 
-    ok, msg = trader.sell("000001", 100, 11.0, stock_name="平安银行")
+    ok, msg = trader.sell("000001", 100, 11.0, stock_name="平安银行", _skip_time_check=True)
     assert ok is True
     assert "卖出成功" in msg
     assert "000001" not in trader.portfolio.positions
@@ -119,7 +120,7 @@ def test_sell_success(tmp_path):
 def test_sell_no_position(tmp_path):
     """无持仓卖出被拒绝"""
     trader = make_trader(tmp_path)
-    ok, msg = trader.sell("000001", 100, 10.0, stock_name="测试")
+    ok, msg = trader.sell("000001", 100, 10.0, stock_name="测试", _skip_time_check=True)
     assert ok is False
     assert "风控" in msg
 
@@ -138,7 +139,7 @@ def test_get_summary_empty(tmp_path):
 def test_get_summary_with_position(tmp_path):
     """有持仓的摘要"""
     trader = make_trader(tmp_path)
-    trader.buy("000001", 1000, 10.0, stock_name="测试")
+    trader.buy("000001", 1000, 10.0, stock_name="测试", _skip_time_check=True)
 
     prices = {"000001": 11.0}
     summary = trader.get_summary(prices)
@@ -150,7 +151,7 @@ def test_get_summary_with_position(tmp_path):
 def test_get_position_details(tmp_path):
     """持仓明细"""
     trader = make_trader(tmp_path)
-    trader.buy("000001", 1000, 10.0, stock_name="测试")
+    trader.buy("000001", 1000, 10.0, stock_name="测试", _skip_time_check=True)
 
     prices = {"000001": 12.0}
     details = trader.get_position_details(prices)
@@ -194,7 +195,6 @@ if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     passed = 0
     for t in tests:
-        # 每个测试用独立子目录
         test_dir = tmp / t.__name__
         test_dir.mkdir(exist_ok=True)
         try:

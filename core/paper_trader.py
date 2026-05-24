@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime
+from datetime import datetime, time
 from pathlib import Path
 
 import pandas as pd
@@ -16,6 +16,40 @@ from config import (
 )
 from core.portfolio import Portfolio
 from core.risk_manager import RiskManager, RiskConfig
+
+
+# ── A 股交易时间判断 ──
+
+_MARKET_AM_START = time(9, 30)
+_MARKET_AM_END = time(11, 30)
+_MARKET_PM_START = time(13, 0)
+_MARKET_PM_END = time(15, 0)
+
+
+def is_market_open(now: datetime | None = None) -> bool:
+    """判断当前是否为 A 股交易时间（周一至五 9:30-11:30, 13:00-15:00）"""
+    now = now or datetime.now()
+    if now.weekday() >= 5:  # 周六日
+        return False
+    t = now.time()
+    return (_MARKET_AM_START <= t <= _MARKET_AM_END) or (_MARKET_PM_START <= t <= _MARKET_PM_END)
+
+
+def market_status_text(now: datetime | None = None) -> str:
+    """返回当前交易状态描述"""
+    now = now or datetime.now()
+    if now.weekday() >= 5:
+        return "周末休市"
+    t = now.time()
+    if t < _MARKET_AM_START:
+        return f"盘前等待（{_MARKET_AM_START.strftime('%H:%M')} 开盘）"
+    elif _MARKET_AM_START <= t <= _MARKET_AM_END:
+        return "交易中（上午）"
+    elif _MARKET_AM_END < t < _MARKET_PM_START:
+        return "午间休市"
+    elif _MARKET_PM_START <= t <= _MARKET_PM_END:
+        return "交易中（下午）"
+    return "已收盘"
 
 
 class PaperTrader:
@@ -94,6 +128,8 @@ class PaperTrader:
         reason: str = "手动买入",
         prev_close: float | None = None,
         stock_name: str = "",
+        *,
+        _skip_time_check: bool = False,
     ) -> tuple[bool, str]:
         """
         买入股票（含风控检查）
@@ -102,6 +138,10 @@ class PaperTrader:
         """
         today = datetime.now().strftime("%Y-%m-%d")
         timestamp = datetime.now().isoformat(timespec="seconds")
+
+        # 非交易时间检查
+        if not _skip_time_check and not is_market_open():
+            return False, f"非交易时间：{market_status_text()}，无法买入"
 
         # 估算当前总资产
         portfolio_value = self.portfolio.cash + sum(
@@ -178,6 +218,8 @@ class PaperTrader:
         reason: str = "手动卖出",
         prev_close: float | None = None,
         stock_name: str = "",
+        *,
+        _skip_time_check: bool = False,
     ) -> tuple[bool, str]:
         """
         卖出股票（含风控检查）
@@ -186,6 +228,10 @@ class PaperTrader:
         """
         today = datetime.now().strftime("%Y-%m-%d")
         timestamp = datetime.now().isoformat(timespec="seconds")
+
+        # 非交易时间检查
+        if not _skip_time_check and not is_market_open():
+            return False, f"非交易时间：{market_status_text()}，无法卖出"
 
         # 风控检查
         ok, risk_msg = self.risk_manager.check_sell(

@@ -14,7 +14,7 @@ from plotly.subplots import make_subplots
 from config import DEFAULT_CAPITAL
 from core.theme import apply_theme, page_header, section_title, pnl_class
 from core.data_fetcher import DataFetcher
-from core.paper_trader import PaperTrader
+from core.paper_trader import PaperTrader, is_market_open, market_status_text
 from core.risk_manager import RiskConfig
 from core.signal_scanner import scan_stock, DETECTORS
 from strategies import STRATEGIES
@@ -191,9 +191,9 @@ with st.sidebar:
 
     st.divider()
     st.header("风控参数")
-    max_single_pct = st.slider("单票最大仓位", 0.05, 0.50, 0.20, 0.05, format="%.0f%%")
+    max_single_pct = st.slider("单票最大仓位", 5, 50, 20, 5, format="%d%%") / 100
     max_positions = st.slider("最大持仓数", 1, 20, 10)
-    max_loss_pct = st.slider("日最大亏损", 0.01, 0.20, 0.05, 0.01, format="%.0f%%")
+    max_loss_pct = st.slider("日最大亏损", 1, 20, 5, 1, format="%d%%") / 100
 
     st.divider()
     st.header("手动交易")
@@ -402,6 +402,10 @@ else:
 # ════════════════════════════════════════════════════════════════
 #  ① KPI 卡片
 # ════════════════════════════════════════════════════════════════
+
+# 交易状态提示
+if not is_market_open():
+    st.info(f"⏸ {market_status_text()}，交易将被拦截（休市期间数据为上次收盘价）")
 
 summary = trader.get_summary(current_prices)
 st.markdown(render_kpi_cards(summary), unsafe_allow_html=True)

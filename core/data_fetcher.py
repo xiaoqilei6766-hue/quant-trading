@@ -1,8 +1,10 @@
 """AkShare 数据获取 + SQLite 本地缓存"""
 
 import json
+import re
 import sqlite3
 import time
+import urllib.request
 from datetime import datetime
 from pathlib import Path
 
@@ -148,7 +150,7 @@ class DataFetcher:
         获取 A 股全量股票列表（含实时行情）
 
         返回:
-            DataFrame，含 代码、名称、最新价、涨跌幅、成交量、市盈率、市净率 等
+            DataFrame，含 代码、名称、最新价、涨跌幅、涨跌额、昨收、成交量、成交额 等
         """
         import akshare as ak
 
@@ -157,13 +159,113 @@ class DataFetcher:
         if cached is not None:
             return cached
 
+        # — 数据源优先级：腾讯（字段全：含 市盈率-动态、总市值）→ 新浪备用
+        last_error = None
         try:
-            df = ak.stock_zh_a_spot_em()
+            df = self._fetch_stock_list_via_tencent()
+            if df is not None and not df.empty:
+                self._set_cache(cache_key, df)
+                return df
         except Exception as e:
-            raise RuntimeError(f"获取股票列表失败: {e}")
+            last_error = e
 
-        self._set_cache(cache_key, df)
-        return df
+        # 新浪备用
+        for attempt in range(3):
+            try:
+                df = ak.stock_zh_a_spot()
+                if df is not None and not df.empty:
+                    self._set_cache(cache_key, df)
+                    return df
+            except Exception as e:
+                last_error = e
+                time.sleep(1.5 * (attempt + 1))
+
+        raise RuntimeError(
+            f"无法获取股票列表，请检查网络连接。{last_error}"
+        )
+
+    def _fetch_stock_list_via_tencent(self) -> pd.DataFrame:
+        """腾讯数据源：`stock_info_a_code_name` 获取代码列表 + `qt.gtimg.cn` 获取实时行情"""
+        import akshare as ak
+
+        # 1. 获取全量代码列表
+        code_df = ak.stock_info_a_code_name()
+        all_codes = code_df["code"].tolist()
+        name_map = dict(zip(code_df["code"], code_df["name"]))
+
+        # 2. 代码转 Tencent 格式
+        #   sh: 6xxxxx（上海主板/科创板）
+        #   sz: 0xxxxx, 3xxxxx（深圳主板/创业板）
+        #   bj: 92xxxx, 8xxxxx, 4xxxxx（北交所/三板）
+        def _to_tx_code(c: str) -> str:
+            c = c.strip()
+            if c.startswith("6"):
+                return f"sh{c}"
+            elif c.startswith(("0", "3")):
+                return f"sz{c}"
+            return f"bj{c}"
+
+        # 3. 分批获取实时行情
+        records = []
+        batch_size = 500
+        for i in range(0, len(all_codes), batch_size):
+            batch = all_codes[i : i + batch_size]
+            tx_codes = [_to_tx_code(c) for c in batch]
+            url = "http://qt.gtimg.cn/q=" + ",".join(tx_codes)
+            try:
+                req = urllib.request.Request(url)
+                with urllib.request.urlopen(req, timeout=15) as resp:
+                    raw = resp.read().decode("gbk")
+            except Exception:
+                continue
+
+            for line in raw.strip().split("\n"):
+                line = line.strip()
+                if not line:
+                    continue
+                m = re.match(r'v_\w+="(.+)"\s*;?', line)
+                if not m:
+                    continue
+                fields = m.group(1).split("~")
+                if len(fields) < 40:
+                    continue
+                code = fields[2]
+                try:
+                    price = float(fields[3])
+                except (ValueError, TypeError):
+                    price = 0.0
+                if price <= 0:
+                    continue
+
+                try:
+                    prev_close = float(fields[4])
+                except (ValueError, TypeError):
+                    prev_close = price
+                change = price - prev_close
+                change_pct = change / prev_close * 100 if prev_close > 0 else 0.0
+
+                records.append({
+                    "代码": code,
+                    "名称": name_map.get(code, fields[1]),
+                    "最新价": price,
+                    "涨跌额": round(change, 2),
+                    "涨跌幅": round(change_pct, 2),
+                    "昨收": prev_close,
+                    "今开": float(fields[5]) if fields[5] else prev_close,
+                    "最高": float(fields[33]) if fields[33] else price,
+                    "最低": float(fields[34]) if fields[34] else price,
+                    "成交量": int(float(fields[6]) * 100),  # 腾讯单位是手（100 股）
+                    "成交额": float(fields[37]) * 10000 if fields[37] else 0.0,  # 腾讯单位是万元
+                    "市盈率-动态": float(fields[39]) if fields[39] else None,  # 腾讯字段 39 = 市盈率
+                    "总市值": (
+                        float(fields[73]) * price if fields[73] else None
+                    ),  # 腾讯字段 73 = 总股本，总市值 = 总股本 × 股价
+                })
+
+        if not records:
+            raise RuntimeError("腾讯备用数据源无有效数据")
+
+        return pd.DataFrame(records)
 
     def fetch_index_daily(self, code, start_date, end_date):
         """
